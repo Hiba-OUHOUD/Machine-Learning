@@ -5,3 +5,4 @@ __pycache__/
 venv/
 aligne.jpg
 resultats_test/
+dataset_anti_spoofing/

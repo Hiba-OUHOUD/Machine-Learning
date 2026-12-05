@@ -14,7 +14,7 @@ EXTENSIONS = {".jpg", ".jpeg", ".png"}
 # ---------------------------------------------------------------- données
 def embeddings_test(dossier="dataset/test", cache="test_embeddings.npz",
                     recalculer=False):
-    """Calcule l'embedding de chaque image de test (un dossier par étudiant).
+    """Calcule l'embedding de chaque image d'un dossier (un sous-dossier par personne).
     Les résultats sont mis en cache pour que les essais de seuils soient instantanés.
     Une image sans visage exploitable donne une ligne de NaN (comptée comme échec)."""
     cache = Path(cache)
@@ -89,18 +89,30 @@ def balayer_seuils(D, vrais, seuils=SEUILS):
             for k in ("seuil", "accuracy", "far", "frr")}
 
 
+def far_imposteurs(D_imp, seuils=SEUILS):
+    """Part des imposteurs (personnes NON inscrites) acceptés à tort, pour chaque seuil.
+    Un imposteur est accepté si sa distance minimale à la bibliothèque est < seuil.
+    Pour un inconnu, la seule bonne réponse est « rejeté » : toute acceptation est fausse."""
+    dmin = D_imp.min(axis=1)
+    return np.array([(dmin < t).mean() for t in seuils])
+
+
 def choisir_seuil(m, far_max=0.05, frr_max=0.05):
-    """Parmi les seuils qui respectent FAR < 5 % et FRR < 5 %, on prend la meilleure
-    précision, au milieu du plateau (seuil plus robuste). Sinon : FAR + FRR minimal."""
+    """Parmi les seuils qui respectent FAR < 5 %, FRR < 5 % (et FAR imposteurs < 5 %
+    s'il est mesuré), on prend la meilleure précision, au milieu du plateau
+    (seuil plus robuste). Sinon : somme des erreurs minimale."""
     ok = (m["far"] < far_max) & (m["frr"] < frr_max)
+    if "far_imp" in m:
+        ok &= m["far_imp"] < far_max
     if ok.any():
         cand = np.where(ok)[0]
         meilleurs = cand[m["accuracy"][cand] == m["accuracy"][cand].max()]
         i = int(meilleurs[len(meilleurs) // 2])
         regle = "objectifs FAR < 5 % et FRR < 5 % respectés"
     else:
-        i = int(np.argmin(m["far"] + m["frr"]))
-        regle = "objectifs NON atteints : seuil minimisant FAR + FRR"
+        total = m["far"] + m["frr"] + (m["far_imp"] if "far_imp" in m else 0)
+        i = int(np.argmin(total))
+        regle = "objectifs NON atteints : seuil minimisant les erreurs (FAR + FRR)"
     return float(m["seuil"][i]), regle
 
 
@@ -119,6 +131,8 @@ def tracer_courbes(m, seuil, fichier):
     fig, ax = plt.subplots(figsize=(7, 4.5))
     ax.plot(m["seuil"], m["far"] * 100, label="FAR (fausse acceptation)")
     ax.plot(m["seuil"], m["frr"] * 100, label="FRR (faux rejet)")
+    if "far_imp" in m:
+        ax.plot(m["seuil"], m["far_imp"] * 100, label="FAR imposteurs")
     ax.plot(m["seuil"], m["accuracy"] * 100, label="Précision")
     ax.axhline(5, color="gray", ls=":", lw=1, label="Objectif FAR/FRR = 5 %")
     ax.axvline(seuil, color="black", ls="--", lw=1, label=f"Seuil retenu = {seuil:.2f}")
@@ -171,21 +185,33 @@ def tracer_matrice(M, ids, seuil, fichier):
 
 
 def enregistrer_csv(m, fichier):
+    avec_imp = "far_imp" in m
     with open(fichier, "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
-        w.writerow(["seuil", "precision", "FAR", "FRR"])
+        w.writerow(["seuil", "precision", "FAR", "FRR"]
+                   + (["FAR_imposteurs"] if avec_imp else []))
         for i in range(len(m["seuil"])):
             w.writerow([m["seuil"][i], round(m["accuracy"][i], 4),
-                        round(m["far"][i], 4), round(m["frr"][i], 4)])
+                        round(m["far"][i], 4), round(m["frr"][i], 4)]
+                       + ([round(m["far_imp"][i], 4)] if avec_imp else []))
 
 
 # ---------------------------------------------------------------- rapport
-def afficher_resume(m, seuil, regle, M, ids, n_images, n_echecs):
+def afficher_resume(m, seuil, regle, M, ids, n_images, n_echecs, n_imp=0):
+    avec_imp = "far_imp" in m
     print(f"\nImages de test : {n_images}  (échecs de détection : {n_echecs})")
-    print(f"\n{'Seuil':>6} {'Précision':>10} {'FAR':>7} {'FRR':>7}")
+    if avec_imp:
+        print(f"Images d'imposteurs : {n_imp}")
+    en_tete = f"\n{'Seuil':>6} {'Précision':>10} {'FAR':>7} {'FRR':>7}"
+    if avec_imp:
+        en_tete += f" {'FAR imp.':>9}"
+    print(en_tete)
     for i, t in enumerate(m["seuil"]):
         if round(t * 100) % 5 == 0:
-            print(f"{t:6.2f} {m['accuracy'][i]:10.1%} {m['far'][i]:7.1%} {m['frr'][i]:7.1%}")
+            ligne = f"{t:6.2f} {m['accuracy'][i]:10.1%} {m['far'][i]:7.1%} {m['frr'][i]:7.1%}"
+            if avec_imp:
+                ligne += f" {m['far_imp'][i]:9.1%}"
+            print(ligne)
 
     i = int(np.argmin(np.abs(m["seuil"] - seuil)))
     acc, far, frr = m["accuracy"][i], m["far"][i], m["frr"][i]
@@ -193,6 +219,9 @@ def afficher_resume(m, seuil, regle, M, ids, n_images, n_echecs):
     print(f"  Précision {acc:.1%}  (objectif > 90 %)  -> {'OK' if acc > 0.90 else 'NON'}")
     print(f"  FAR       {far:.1%}  (objectif < 5 %)   -> {'OK' if far < 0.05 else 'NON'}")
     print(f"  FRR       {frr:.1%}  (objectif < 5 %)   -> {'OK' if frr < 0.05 else 'NON'}")
+    if avec_imp:
+        fi = m["far_imp"][i]
+        print(f"  FAR imposteurs {fi:.1%}  (objectif < 5 %)   -> {'OK' if fi < 0.05 else 'NON'}")
 
     par_personne = np.diag(M[:, :len(ids)]) / np.maximum(M.sum(axis=1), 1)
     pires = np.argsort(par_personne)[:5]
@@ -206,8 +235,10 @@ def main():
 
     ap = argparse.ArgumentParser(description="Évaluation du module de reconnaissance")
     ap.add_argument("--dossier", default="dataset/test", help="dossier des images de test")
+    ap.add_argument("--imposteurs", default="dataset/imposteurs",
+                    help="dossier des photos d'imposteurs (personnes non inscrites)")
     ap.add_argument("--recalculer", action="store_true",
-                    help="recalculer les embeddings de test (à faire si la détection change)")
+                    help="recalculer les embeddings (à faire si les photos ou la détection changent)")
     ap.add_argument("--seuil", type=float, default=None,
                     help="imposer un seuil au lieu du seuil recommandé")
     args = ap.parse_args()
@@ -226,6 +257,20 @@ def main():
 
     D = calculer_distances(embs, bibliotheque)
     m = balayer_seuils(D, vrais)
+
+    # FAR imposteurs : facultatif, seulement si le dossier existe et contient des photos
+    n_imp = 0
+    if Path(args.imposteurs).exists():
+        try:
+            embs_imp, _ = embeddings_test(args.imposteurs, cache="imposteurs_embeddings.npz",
+                                          recalculer=args.recalculer)
+            m["far_imp"] = far_imposteurs(calculer_distances(embs_imp, bibliotheque))
+            n_imp = len(embs_imp)
+        except ValueError:
+            print("Dossier d'imposteurs vide : FAR imposteurs non calculé.")
+    else:
+        print("Pas de dossier d'imposteurs : FAR imposteurs non calculé.")
+
     seuil, regle = choisir_seuil(m)
     if args.seuil is not None:
         seuil, regle = args.seuil, "seuil imposé"
@@ -238,7 +283,8 @@ def main():
     tracer_matrice(M, ids, seuil, sortie / "matrice_confusion.png")
     enregistrer_csv(m, sortie / "metriques.csv")
 
-    afficher_resume(m, seuil, regle, M, ids, len(embs), int(np.isinf(D).all(axis=1).sum()))
+    afficher_resume(m, seuil, regle, M, ids, len(embs),
+                    int(np.isinf(D).all(axis=1).sum()), n_imp)
     print(f"\nFichiers enregistrés dans le dossier « {sortie} ».")
 
 

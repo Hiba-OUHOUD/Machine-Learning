@@ -3,7 +3,8 @@
 Exemples :
     python capture.py                                # le script demande l'identifiant, etudiant apres etudiant
     python capture.py ID_01                          # 25 photos d'inscription
-    python capture.py ID_01 --ensemble test --nombre 10
+    python capture.py ID_01 --ensemble test --nombre 10 --sans-qualite
+    python capture.py IMP_01 --ensemble imposteurs --sans-qualite
     python capture.py ID_01 --auto                   # capture automatique (touche A pour pause)
 
 Touches : ESPACE = prendre une photo | A = auto on/off | Q = quitter
@@ -12,8 +13,14 @@ Chaque photo est verifiee avec le meme detecteur que le reste du projet :
 elle n'est enregistree que si exactement un visage net est detecte ET si la
 qualite est suffisante (luminosite, nettete, taille du visage). Option --sans-qualite
 pour desactiver ce controle si les seuils sont trop stricts pour votre webcam.
-Les photos vont dans dataset/<ensemble>/<identifiant>/ (un dossier par etudiant),
-ce que lisent bibliotheque.py (inscription) et evaluation.py (test).
+Les photos vont dans dataset/<ensemble>/<identifiant>/ (un dossier par personne),
+ce que lisent bibliotheque.py (inscription) et evaluation.py (test, imposteurs).
+
+Ensembles :
+    inscription : etudiants inscrits (sert a creer la bibliotheque)
+    test        : les memes etudiants, autres conditions (mesure du FRR)
+    imposteurs  : personnes NON inscrites (mesure du FAR imposteurs)
+Les attaques (photo ecran / papier) se font avec capture_vivacite.py.
 """
 import argparse
 import os
@@ -26,9 +33,11 @@ from PIL import Image
 
 from detection import detecter_visage, mtcnn
 
-DOSSIERS = {"inscription": "dataset/inscription", "test": "dataset/test"}
+DOSSIERS = {"inscription": "dataset/inscription", "test": "dataset/test",
+            "imposteurs": "dataset/imposteurs"}
 # Cahier des charges : 20-25 images/personne (inscription), 5-10 (test)
-MINIMUM = {"inscription": 20, "test": 5}
+MINIMUM = {"inscription": 20, "test": 5, "imposteurs": 3}
+NOMBRE_DEFAUT = {"inscription": 25, "test": 10, "imposteurs": 5}
 
 # Consignes affichees a l'ecran pour varier les photos (sans accents : police OpenCV)
 CONSIGNES = [
@@ -114,6 +123,8 @@ def capturer(identifiant, ensemble, nombre, camera, auto, delai, qualite=True):
                                  len(CONSIGNES) - 1)]
         if ensemble == "test":     # photos de test : conditions reelles, sans pose
             consigne = "Comportement naturel (conditions reelles)"
+        elif ensemble == "imposteurs":   # personne non inscrite
+            consigne = "Personne NON inscrite : regardez la camera"
         affichage = bgr.copy()
         cv2.putText(affichage, f"{identifiant} [{ensemble}] : {deja + enregistrees}/{nombre}",
                     (10, 25), police, 0.7, (255, 255, 255), 2)
@@ -167,10 +178,24 @@ def capturer(identifiant, ensemble, nombre, camera, auto, delai, qualite=True):
 
 
 def session(identifiant, args, nombre):
-    """Un etudiant : verification de l'identifiant, consentement, puis capture."""
+    """Une personne : verification de l'identifiant, consentement, puis capture."""
     if not re.fullmatch(r"[A-Za-z0-9_-]+", identifiant):
         print("Identifiant invalide : lettres, chiffres, _ et - seulement.")
         return
+
+    inscrit = (Path(DOSSIERS["inscription"]) / identifiant).exists()
+    if args.ensemble == "imposteurs" and inscrit:
+        # Un imposteur doit etre inconnu du systeme, sinon le test n'a pas de sens
+        print(f"{identifiant} est un etudiant inscrit : un imposteur doit etre une "
+              f"personne NON inscrite. Choisissez un autre identifiant (ex. IMP_01).")
+        return
+    if args.ensemble == "test" and not inscrit:
+        # Un identifiant mal tape (ID_1 au lieu de ID_01) serait ignore par evaluation.py
+        rep = input(f"Attention : aucun dossier d'inscription pour {identifiant}. "
+                    f"evaluation.py ignorerait ces photos. Continuer quand meme ? (o/n) ")
+        if rep.strip().lower() not in ("o", "oui"):
+            return
+
     # Exigence du cahier des charges : consentement ecrit avant toute collecte
     rep = input(f"{identifiant} : le formulaire de consentement est-il signe ? (o/n) ")
     if rep.strip().lower() not in ("o", "oui"):
@@ -183,11 +208,11 @@ def session(identifiant, args, nombre):
 def main():
     ap = argparse.ArgumentParser(description="Capture de photos par webcam")
     ap.add_argument("identifiant", nargs="?", default=None,
-                    help="identifiant de l'etudiant (ex. ID_01) ; sans identifiant, "
-                         "le script le demande, etudiant apres etudiant")
+                    help="identifiant de la personne (ex. ID_01, IMP_01) ; sans identifiant, "
+                         "le script le demande, personne apres personne")
     ap.add_argument("--ensemble", choices=DOSSIERS, default="inscription")
     ap.add_argument("--nombre", type=int, default=None,
-                    help="nombre de photos (defaut : 25 inscription, 10 test)")
+                    help="nombre de photos (defaut : 25 inscription, 10 test, 5 imposteurs)")
     ap.add_argument("--camera", type=int, default=0)
     ap.add_argument("--auto", action="store_true", help="capture automatique")
     ap.add_argument("--sans-qualite", action="store_true",
@@ -196,16 +221,18 @@ def main():
                     help="secondes entre deux photos en mode auto")
     args = ap.parse_args()
 
-    nombre = args.nombre or (25 if args.ensemble == "inscription" else 10)
+    nombre = args.nombre or NOMBRE_DEFAUT[args.ensemble]
     if args.ensemble == "test":
         print("Rappel : photos de test = autre moment / autre lieu que l'inscription.")
+    if args.ensemble == "imposteurs":
+        print("Rappel : un imposteur est une personne NON inscrite dans la bibliotheque.")
 
-    if args.identifiant:                 # un seul etudiant, identifiant donne
+    if args.identifiant:                 # une seule personne, identifiant donne
         session(args.identifiant, args, nombre)
         return
 
-    while True:                          # mode interactif : un etudiant apres l'autre
-        identifiant = input("\nIdentifiant de l'etudiant (vide pour terminer) : ").strip()
+    while True:                          # mode interactif : une personne apres l'autre
+        identifiant = input("\nIdentifiant (vide pour terminer) : ").strip()
         if not identifiant:
             break
         session(identifiant, args, nombre)
@@ -213,4 +240,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-    

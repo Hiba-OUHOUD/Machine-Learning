@@ -3,12 +3,13 @@ import numpy as np
 from detection import mtcnn
 
 TAILLE_ZONE = 64
-SEUIL_VIVACITE = 2.0   # différence moyenne de pixels (0-255) ; À CALIBRER avec de vraies captures
+SEUIL_VIVACITE = 3.0   # différence moyenne de pixels (0-255) ; À CALIBRER avec evaluer_vivacite.py
 
 
 def preparer_zone(img_rgb, boite):
     """img_rgb : image numpy RGB. boite : (x1, y1, x2, y2).
-    Retourne la zone du visage en gris 64x64 floutée, ou None si la boîte est invalide."""
+    Retourne la zone du visage en gris 64x64 floutée et centrée (luminosité moyenne
+    retirée), ou None si la boîte est invalide."""
     h, w = img_rgb.shape[:2]
     x1, y1, x2, y2 = [int(round(v)) for v in boite]
     x1, y1 = max(0, x1), max(0, y1)
@@ -17,7 +18,10 @@ def preparer_zone(img_rgb, boite):
         return None
     gris = cv2.cvtColor(img_rgb[y1:y2, x1:x2], cv2.COLOR_RGB2GRAY)
     gris = cv2.resize(gris, (TAILLE_ZONE, TAILLE_ZONE), interpolation=cv2.INTER_AREA)
-    return cv2.GaussianBlur(gris, (5, 5), 0).astype(np.float32)
+    zone = cv2.GaussianBlur(gris, (5, 5), 0).astype(np.float32)
+    # On retire la luminosité moyenne : un simple changement d'exposition de la webcam
+    # (ou d'éclairage) n'est plus compté comme du mouvement.
+    return zone - zone.mean()
 
 
 def score_mouvement(zones):

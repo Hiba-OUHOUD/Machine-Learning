@@ -1,3 +1,4 @@
+
 import numpy as np
 
 from detection import detecter_visage
@@ -7,8 +8,22 @@ from bibliotheque import charger_bibliotheque
 
 DIMENSION_EMBEDDING = 512
 
-# Valeur provisoire : elle devra être réglée à partir des essais.
-SEUIL_DEFAUT = 0.50
+# Seuil de reconnaissance
+SEUIL_DEFAUT = 0.33
+
+# Correspondance entre les IDs et les noms des étudiants
+NOMS_ETUDIANTS = {
+    "ID_1": "khadiha essouni",
+    "ID_3": "soukaina hamdani",
+    "ID_4": "amine outaleb",
+    "ID_5": "hiba amrani",
+    "ID_6": "maryam radi",
+    "ID_7": "hajar sakout",
+    "ID_8": "aboubakr mikou",
+    "ID_9": "ali ourahma",
+    "ID_10": "khadija nahnahi",
+    "ID_11": "hiba ouhoud"
+}
 
 _cache = {}
 
@@ -27,6 +42,7 @@ def normaliser_embedding(embedding):
         raise ValueError("L'embedding contient des valeurs invalides.")
 
     norme = np.linalg.norm(vecteur)
+
     if norme == 0:
         raise ValueError("Impossible de normaliser un embedding nul.")
 
@@ -35,12 +51,8 @@ def normaliser_embedding(embedding):
 
 def distances_cosinus(embedding, bibliotheque):
     """
-    Calcule la distance cosinus entre un embedding et chaque référence.
-
-    embedding : vecteur (512,)
-    bibliotheque : tableau (nombre_etudiants, 512)
-
-    Une distance plus petite indique une plus grande ressemblance.
+    Calcule la distance cosinus entre un embedding
+    et chaque référence.
     """
     galerie = np.asarray(bibliotheque, dtype=np.float32)
 
@@ -58,6 +70,7 @@ def distances_cosinus(embedding, bibliotheque):
         raise ValueError("La bibliothèque contient des valeurs invalides.")
 
     normes = np.linalg.norm(galerie, axis=1, keepdims=True)
+
     if np.any(normes == 0):
         raise ValueError("La bibliothèque contient un embedding nul.")
 
@@ -75,7 +88,6 @@ def identifier(embedding, bibliotheque, ids, seuil=SEUIL_DEFAUT):
     Cherche la référence la plus proche.
 
     Retourne (identifiant, distance).
-    Si la distance n'est pas sous le seuil, retourne ("Non reconnu", distance).
     """
     if not 0 <= seuil <= 2:
         raise ValueError("Le seuil doit être compris entre 0 et 2.")
@@ -84,14 +96,18 @@ def identifier(embedding, bibliotheque, ids, seuil=SEUIL_DEFAUT):
     identifiants = np.asarray(ids)
 
     if galerie.ndim != 2:
-        raise ValueError("La bibliothèque doit être un tableau à deux dimensions.")
+        raise ValueError(
+            "La bibliothèque doit être un tableau à deux dimensions."
+        )
 
     if identifiants.ndim != 1 or len(identifiants) != len(galerie):
         raise ValueError(
-            "Il faut un identifiant correspondant à chaque ligne de la bibliothèque."
+            "Il faut un identifiant correspondant à chaque ligne "
+            "de la bibliothèque."
         )
 
     distances = distances_cosinus(embedding, galerie)
+
     meilleur_index = int(np.argmin(distances))
     meilleure_distance = float(distances[meilleur_index])
 
@@ -104,23 +120,28 @@ def identifier(embedding, bibliotheque, ids, seuil=SEUIL_DEFAUT):
 def charger_bibliotheque_cachee(prefixe="bibliotheque"):
     """Charge et vérifie la bibliothèque une seule fois."""
     if prefixe not in _cache:
+
         bibliotheque, ids = charger_bibliotheque(prefixe)
 
         bibliotheque = np.asarray(bibliotheque, dtype=np.float32)
         ids = np.asarray(ids)
 
         if bibliotheque.ndim != 2:
-            raise ValueError("Le fichier des embeddings doit contenir un tableau 2D.")
+            raise ValueError(
+                "Le fichier des embeddings doit contenir un tableau 2D."
+            )
 
         if bibliotheque.shape[1] != DIMENSION_EMBEDDING:
             raise ValueError(
-                f"FaceNet doit produire {DIMENSION_EMBEDDING} valeurs par embedding; "
-                f"la bibliothèque en contient {bibliotheque.shape[1]}."
+                f"FaceNet doit produire {DIMENSION_EMBEDDING} valeurs par "
+                f"embedding; la bibliothèque en contient "
+                f"{bibliotheque.shape[1]}."
             )
 
         if ids.ndim != 1 or len(ids) != len(bibliotheque):
             raise ValueError(
-                "Le nombre d'identifiants ne correspond pas au nombre d'embeddings."
+                "Le nombre d'identifiants ne correspond pas "
+                "au nombre d'embeddings."
             )
 
         _cache[prefixe] = (bibliotheque, ids)
@@ -132,16 +153,33 @@ def reconnaitre(img, seuil=SEUIL_DEFAUT, prefixe="bibliotheque"):
     """
     img : image PIL en RGB.
 
-    Retourne (nom, distance, statut).
-    Si la détection échoue, nom et distance valent None.
+    Retourne (nom_complet, distance, statut).
     """
+
     bibliotheque, ids = charger_bibliotheque_cachee(prefixe)
 
     visage, statut = detecter_visage(img)
+
     if visage is None:
         return None, None, statut
 
     embedding = calculer_embedding(visage)
-    nom, distance = identifier(embedding, bibliotheque, ids, seuil)
 
-    return nom, distance, "ok"
+    identifiant, distance = identifier(
+        embedding,
+        bibliotheque,
+        ids,
+        seuil
+    )
+
+    # Si le visage n'est pas reconnu
+    if identifiant == "Non reconnu":
+        return "Non reconnu", distance, "ok"
+
+    # Récupération du nom à partir de l'ID
+    nom_complet = NOMS_ETUDIANTS.get(
+        identifiant,
+        identifiant
+    )
+
+    return nom_complet, distance, "ok"
