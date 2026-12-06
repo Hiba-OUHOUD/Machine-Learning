@@ -1,0 +1,38 @@
+DEFINITIONS — reconnaissance ouverte 1:N (identification)
+Seuil strict : d_min < t, comme reconnaissance.py. Cosinus normalisé et borné.
+I : inscrits, X : imposteurs. C : inscrits correctement identifiés.
+W : inscrits acceptés avec une identité incorrecte. R : inscrits rejetés.
+A : imposteurs acceptés. T : imposteurs rejetés. I=C+W+R; X=A+T.
+FAR interne = W/I (taux de mauvaise identification, terminologie équipe).
+FAR externe = A/X (FPIR). FRR = R/I. FNIR = (W+R)/I.
+Accuracy inscrits = C/I. Accuracy globale = (C+T)/(I+X).
+Precision ID = C/(C+W+A), parmi toutes les identifications acceptées.
+Recall ID = C/I. F1 ID = 2C/(2C+W+A+W+R).
+Une mauvaise identité est simultanément une fausse prédiction et un échec
+à retrouver l'identité correcte. Une absence de visage est un rejet opérationnel.
+Les métriques de détection sont séparées. Cache NaN : non-exploitable, motif
+exact absent; nouvelle inférence nécessaire pour établir le motif.
+Tous les champs *_pct sont exprimés en pourcentage; AUC est entre 0 et 1.
+Un dénominateur nul donne N/D, jamais 0 artificiel.
+
+ROC/AUC/EER : ROC binaire de présence dans la galerie, avec score = -distance
+minimale, sur scores exploitables uniquement. Elle ne garantit pas l'identité
+correcte. EER approximé par interpolation entre points adjacents (FPR=FNR).
+Le graphique identification_ouverte trace TPIR (identité correcte) contre FPIR
+(externe accepté) avec tous les essais au dénominateur : plus adapté au 1:N.
+Ce n'est pas une ROC de vérification biométrique 1:1; pas d'AUC 1:1 annoncée.
+
+Calibration : 51 seuils; règle originale de l'équipe : trois erreurs <5%,
+meilleure accuracy inscrits, puis milieu du plateau; sinon somme minimale.
+Seuil 0,33 choisi sur ces données, pas nécessairement universel.
+IC Wilson 95% : intervalles binomiaux descriptifs par tentative; captures d'un
+même participant corrélées, donc pas d'inférence populationnelle fiable.
+
+Sécurité : REAL = positif. Les non-exploitables sont des rejets opérationnels,
+mais les taux APCER/BPCER sont calculés sur les présentations exploitables,
+avec les non-réponses comptées séparément; pas de certification normative.
+APCER : FAKE accepté / FAKE exploitable. BPCER : REAL rejeté / REAL exploitable.
+Le taux de blocage opérationnel inclut les non-réponses FAKE.
+La vivacité teste le mouvement; l'anti-spoofing MiniFASNet teste l'apparence.
+La règle originale MiniFASNet exige classe REAL et confiance >= seuil.
+Aucun de ces tests séparés ne prouve l'efficacité du pipeline complet.

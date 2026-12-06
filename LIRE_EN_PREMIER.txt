@@ -1,0 +1,108 @@
+CONTROLE D'ASSIDUITE — KIT COMPLET TESTS & ETHIQUE
+=================================================
+Dossier privé : contient les photos, embeddings, identifiants et scripts de
+l'équipe. Ne pas publier ni transmettre sans autorisation des participants.
+
+1. DEMARRER (Windows / VS Code)
+- Extraire le ZIP dans un nouveau dossier. Ne rien écraser dans l'ancien projet.
+- Ouvrir le dossier Controle_Assiduite_Complet dans VS Code.
+- Terminal > New Terminal. Vérifier que lancer_tests_ethique.py est visible.
+- Utiliser Python 3.11 (versions de dépendances originales du projet).
+- Si nécessaire, créer un environnement neuf, sans toucher à l'ancien :
+    py -3.11 -m venv .venv
+    .\.venv\Scripts\python.exe -m pip install -r requirements.txt
+    .\.venv\Scripts\python.exe -m pip check
+    .\.venv\Scripts\python.exe lancer_tests_ethique.py
+  Si les bibliothèques sont déjà installées et compatibles :
+    python lancer_tests_ethique.py
+- Lancer 1 (vérification), 3 (métriques), 4 (calibration), 5 (comparaison),
+  12 (résultats sauvegardés), puis 11 (graphiques).
+- Lancer 14 pour toutes les analyses, y compris les inférences réelles.
+  Le premier chargement de FaceNet peut nécessiter Internet pour télécharger
+  les poids VGGFace2 ; MiniFASNetV2 est inclus. Pas de webcam.
+- Pour refaire uniquement les analyses reconnaissance avec le cache fourni :
+    python lancer_tests_ethique.py --cache
+- Pour vérifier le module :
+    python -m unittest tests_ethique.test_analyse -v
+  Le test des effectifs suppose le dataset original fourni.
+
+2. ORGANISATION
+- Fichiers .py à la racine : code existant de l'équipe, non modifié.
+- dataset/ : inscription, test, imposteurs, vivacite (Meryem).
+- dataset_anti_spoofing/ : REAL et FAKE (Meryem).
+- modeles/ et models/ : poids et architecture anti-spoofing (équipe).
+- bibliotheque*.npy et *_embeddings.npz : références et caches existants.
+- resultats/ : résultats originaux de l'équipe, non modifiés.
+- lancer_tests_ethique.py et tests_ethique/ : nouveau module de ta mission.
+- resultats_tests_ethique/ : nouveaux CSV, rapports et graphiques.
+- L'environnement venv, l'historique .git, les caches Python et les deux
+  sauvegardes redondantes *_backup.npy ont été exclus du ZIP. Les originaux
+  restent dans le ZIP de Meryem. Aucun autre fichier source modifié.
+
+3. MENU
+1 : vérification des données, cohérence de la galerie, effectifs, doublons exacts.
+2 : CSV par tentative. Mode cache rapide ou nouvelle inférence sur les images.
+3 : métriques complètes + intervalles indicatifs, points ROC.
+4 : tableau des 51 seuils + comparaison au CSV équipe + recommandation.
+5 : comparaison 0,50 / 0,33 (points de pourcentage).
+6 : analyse détaillée des erreurs, sans inventer leurs causes.
+7 : rapidité de traitement sur images, avec mesure réelle si cache sans temps.
+8 : vivacité sur séquences de trois images (seuil original de vivacite.py).
+9 : anti-spoofing sur REAL/FAKE (règle originale de anti_spoofing.py).
+10 : performance individuelle (inscrits et imposteurs), analyse descriptive.
+11 : graphiques, conservés et ouverts avec le visualiseur du système.
+12 : lire les CSV et TXT déjà sauvegardés sans recalcul. Un avertissement
+     signale les sorties dont les données/caches ont changé.
+13 : bilan de conformité et limites.
+14 : tout exécuter. Les étapes impossibles sont signalées; les autres continuent.
+0 : quitter.
+Les résultats numériques s'affichent dans le terminal et sont enregistrés.
+Les analyses sont mises à jour si les entrées changent. Les fichiers produits
+par le module sont remplacés lors d'un nouveau calcul (pas de sessions).
+Les fichiers originaux dans resultats/ ne sont jamais écrasés.
+
+4. CE QUI EST DEJA FOURNI
+Les nouvelles analyses numériques de reconnaissance ont été exécutées sur
+les embeddings en cache fournis par l'équipe, pas sur une nouvelle inférence.
+Le CSV de l'équipe est reproduit à l'arrondi près; 0,33 reste recommandé.
+Neuf graphiques sont prêts. Les temps, la vivacité et l'anti-spoofing doivent
+être exécutés sur ton ordinateur (options 7, 8, 9 ou 14). Le programme ne
+fabrique pas de valeurs pour ces tests. Les fichiers qui manquent sont normaux.
+Le cache original contient les identifiants dans l'ordre trié utilisé par le
+code d'évaluation, mais pas les noms de fichier individuels : les numéros de
+capture du CSV sont donc des positions présumées dans ce mode. Le mode 2/2
+permet de confirmer la correspondance et mesurer les performances réelles.
+Les mesures de temps sont hors chargement initial des modèles, lecture image,
+webcam et modules de sécurité. Elles incluent la première inférence éventuelle.
+La machine de test influence les temps; ne pas généraliser au temps utilisateur.
+
+5. LIMITES / ETHIQUE
+- Conditions de capture non annotées : robustesse qualitative uniquement.
+- Jeu de calibration, pas validation indépendante : il faut un jeu distinct
+  pour confirmer le seuil. Aucun réglage automatique du seuil dans le code.
+- Consentement, sécurité du stockage et effacement : à vérifier par l'équipe.
+- Les IDs sont pseudonymes, pas anonymes : les noms existent dans le code
+  original de l'équipe. Ne pas exposer les photos ni les résultats individuels.
+- Aucune conclusion démographique possible à partir de ces effectifs.
+- Les analyses de reconnaissance et de sécurité sont séparées : pas de mesure
+  de la performance du pipeline complet ni du temps total webcam.
+- Le blocage des photos statiques ne peut être certifié séparément si les types
+  d'attaques ne sont pas annotés. Les échecs de détection sont comptés à part.
+- Ne jamais utiliser ce système comme seule base de sanction ou d'absence.
+  Prévoir une procédure de vérification humaine / appel manuel.
+Voir tests_ethique/METHODOLOGIE.txt pour les définitions.
+
+6. VERSION FINALE — AFFICHAGE
+- Le menu attend Q puis Entrée après chaque analyse ; l'historique du terminal
+  n'est pas effacé. Les sous-menus conservent 0 pour revenir.
+- Les tableaux du terminal sont simplifiés ; les CSV conservent les colonnes
+  complètes. Les graphiques et les formules sont inchangés.
+- Le bilan principal est synthétique (TXT et CSV), les limites scientifiques
+  et éthiques sont regroupées dans limites_et_ethique.txt.
+- En cas de CSV verrouillé par Excel, fermer le fichier puis appuyer sur Entrée
+  pour réessayer la sauvegarde sans refaire l'inférence (terminal interactif).
+- Pour conserver les résultats mesurés sur ton PC, mettre à jour uniquement
+  tests_ethique/analyse.py dans ton dossier actuel, programme fermé. Ne pas
+  remplacer resultats_tests_ethique/ ni les caches JSON. Lancer ensuite le
+  programme et choisir 14 pour actualiser les tableaux ; les caches locaux
+  compatibles sont réutilisés. Les fichiers de l'équipe restent inchangés.
