@@ -1,0 +1,2 @@
+# À installer EN PLUS de requirements.txt du projet (même environnement Python 3.11)
+streamlit>=1.40,<2
