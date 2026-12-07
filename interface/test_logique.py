@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from datetime import datetime
 
-from interface.logique import SeanceAssiduite
+from interface.logique import SeanceAssiduite, DeclencheurAuto
 
 ETU = {"ID_1": "khadiha essouni", "ID_3": "soukaina hamdani", "ID_4": "amine outaleb"}
 
@@ -73,6 +73,44 @@ class TestSeance(unittest.TestCase):
         self.assertIn("ID_4;PRESENT", contenu)
         self.assertNotIn("amine", contenu)                 # pseudonymes seulement
         self.assertNotIn("amine", self.s.chemin_journal.read_text(encoding="utf-8-sig"))
+
+
+class TestDeclencheurAuto(unittest.TestCase):
+    def setUp(self):
+        self.t = [0.0]
+        self.d = DeclencheurAuto(images_stables=3, pause=3.0, images_sans_visage=2, horloge=lambda: self.t[0])
+
+    def images(self, n, visages=1):
+        return [self.d.mettre_a_jour(visages) for _ in range(n)]
+
+    def test_declenche_apres_visage_stable(self):
+        self.assertEqual(self.images(3), [False, False, True])
+
+    def test_aucun_visage_ne_declenche_pas(self):
+        self.assertEqual(self.images(10, visages=0), [False] * 10)
+
+    def test_plusieurs_visages_ne_declenchent_pas(self):
+        self.assertEqual(self.images(10, visages=2), [False] * 10)
+
+    def test_visage_instable_remet_a_zero(self):
+        self.images(2)
+        self.d.mettre_a_jour(0)
+        self.assertEqual(self.images(3), [False, False, True])
+
+    def test_pause_apres_echec_puis_nouvel_essai(self):
+        self.images(3)
+        self.d.controle_termine(reconnu=False)      # personne non reconnue, toujours devant la caméra
+        self.assertEqual(self.images(5), [False] * 5)   # pendant la pause
+        self.t[0] = 3.5
+        self.assertTrue(any(self.images(3)))            # nouvel essai automatique
+
+    def test_apres_presence_attend_que_la_personne_parte(self):
+        self.images(3)
+        self.d.controle_termine(reconnu=True)
+        self.t[0] = 10.0
+        self.assertEqual(self.images(10), [False] * 10)  # elle est encore là : pas de doublon
+        self.images(2, visages=0)                        # elle s'en va
+        self.assertTrue(any(self.images(3)))             # le suivant peut passer
 
 
 if __name__ == "__main__":

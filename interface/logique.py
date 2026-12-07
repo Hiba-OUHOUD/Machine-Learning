@@ -6,6 +6,7 @@ Il peut donc être testé sans webcam (voir test_logique.py).
 """
 import csv
 import io
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -151,3 +152,46 @@ class SeanceAssiduite:
             return True
         except PermissionError:         # fichier ouvert dans Excel
             return False
+
+
+class DeclencheurAuto:
+    """Décide QUAND lancer un contrôle quand la caméra reste ouverte (aucune dépendance à OpenCV).
+
+    mettre_a_jour(nb_visages) est appelé à chaque image de la caméra ; il retourne True quand
+    il faut lancer le contrôle : un seul visage, stable pendant `images_stables` images, et pas
+    pendant la pause qui suit un contrôle. Après une présence validée, il attend que la personne
+    s'en aille (`images_sans_visage` images sans visage) avant de se ré-armer."""
+
+    def __init__(self, images_stables=8, pause=3.0, images_sans_visage=15, horloge=time.monotonic):
+        self.images_stables = images_stables
+        self.pause = pause
+        self.images_sans_visage = images_sans_visage
+        self.horloge = horloge
+        self.arme = True
+        self._stables = 0
+        self._absents = 0
+        self._pas_avant = 0.0
+
+    def mettre_a_jour(self, nb_visages):
+        if nb_visages == 0:
+            self._stables = 0
+            self._absents += 1
+            if self._absents >= self.images_sans_visage:
+                self.arme = True
+            return False
+        self._absents = 0
+        if nb_visages > 1:                   # un seul visage à la fois
+            self._stables = 0
+            return False
+        self._stables += 1
+        if self.arme and self._stables >= self.images_stables and self.horloge() >= self._pas_avant:
+            self._stables = 0
+            return True
+        return False
+
+    def controle_termine(self, reconnu):
+        """À appeler après chaque contrôle. reconnu=True : on attend que la personne parte."""
+        self._pas_avant = self.horloge() + self.pause
+        self._stables = 0
+        if reconnu:
+            self.arme = False

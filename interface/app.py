@@ -21,7 +21,7 @@ import cv2
 import numpy as np
 import streamlit as st
 
-from interface.logique import SeanceAssiduite, STATUT_MANUEL
+from interface.logique import SeanceAssiduite, DeclencheurAuto, STATUT_MANUEL
 
 DOSSIER_SORTIE = RACINE / "interface" / "sorties"
 # Détection automatique du logo (png, jpg, jpeg...) dans interface/assets
@@ -29,6 +29,10 @@ DOSSIER_SORTIE = RACINE / "interface" / "sorties"
 LOGOS = sorted(p for p in (RACINE / "interface" / "assets").glob("logo*.*")
                if p.suffix.lower() in (".png", ".jpg", ".jpeg"))
 APERCU_SECONDES = 1.5
+IMAGES_STABLES = 8          # ~0,5 s de visage stable devant la caméra avant de lancer le contrôle
+PAUSE_APRES_CONTROLE = 3.0  # secondes d'attente avant un nouveau contrôle automatique
+IMAGES_SANS_VISAGE = 15     # ~1 s sans visage pour ré-armer après une présence validée
+LARGEUR_DETECTION = 320     # largeur de l'image utilisée pour la détection rapide du visage
 CAMERA_INDEX = 0      # indice de la webcam (0 = caméra par défaut ; 1 pour une caméra externe)
 PAGES = ["Tableau de bord", "Historique des séances"]
 
@@ -226,6 +230,9 @@ table.t tr:last-child td { border-bottom:none; }
 .alerte.info { background:rgba(99,84,255,.22); border-color:rgba(154,144,255,.55); }
 .alerte.info .ico { background:#6354ff; }
 
+.mini { text-align:center; color:var(--texte-doux); font-size:.85rem; margin-top:.6rem; }
+.mini b { color:#fff; font-size:1rem; }
+
 /* ---------- liste déroulante (page Historique) ---------- */
 [data-baseweb="select"] > div { background: rgba(255,255,255,.08) !important; border:1px solid var(--bord) !important; }
 [data-baseweb="select"] * { color:#fff !important; }
@@ -246,30 +253,109 @@ def charger_moteur():
     return pipeline, dict(NOMS_ETUDIANTS), SEUIL_DEFAUT, SEUIL_VIVACITE
 
 
-def scanner(pipeline, camera, zone_image, zone_statut):
-    """Aperçu live, capture de 3 images (comme pipeline.py), puis contrôle complet.
-    Retourne le dict de pipeline.controler_presence() ou un message d'erreur (str)."""
+# ------------------------------------------------------------------ caméra en direct (détection automatique)
+@st.cache_resource
+def detecteur_visages():
+    """Détecteur OpenCV léger, utilisé UNIQUEMENT pour savoir si quelqu'un est devant la caméra.
+    La vraie détection / reconnaissance reste celle de l'équipe (pipeline.controler_presence)."""
+    return cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
+
+
+def trouver_visages(bgr):
+    """Retourne la liste des visages (x, y, largeur, hauteur) vus par la caméra."""
+    detecteur = detecteur_visages()
+    if detecteur.empty():                    # cascade introuvable : on utilise le MTCNN de l'équipe (plus lent)
+        from PIL import Image
+        boites, _ = pipeline.mtcnn.detect(Image.fromarray(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)))
+        return [] if boites is None else [(int(x1), int(y1), int(x2 - x1), int(y2 - y1)) for x1, y1, x2, y2 in boites]
+    h, w = bgr.shape[:2]
+    echelle = LARGEUR_DETECTION / w
+    petit = cv2.resize(bgr, (LARGEUR_DETECTION, max(1, int(h * echelle))))
+    gris = cv2.cvtColor(petit, cv2.COLOR_BGR2GRAY)
+    boites = detecteur.detectMultiScale(gris, scaleFactor=1.2, minNeighbors=5, minSize=(40, 40))
+    return [(int(x / echelle), int(y / echelle), int(bw / echelle), int(bh / echelle)) for x, y, bw, bh in boites]
+
+
+def afficher_resultat(zone):
+    """Résultat du dernier contrôle, affiché AU-DESSUS de la caméra."""
+    dernier = st.session_state.get("dernier")
+    with zone.container():
+        if not dernier:
+            return
+        niveau, message, identifiant = dernier
+        if identifiant:
+            st.markdown(f"<div class='nom-present'><div class='petit'>{esc(message)}</div>"
+                        f"<div class='grand'>{esc(etudiants[identifiant].title())}</div></div>",
+                        unsafe_allow_html=True)
+        else:
+            afficher_message(niveau, message)
+
+
+def activer_live():
+    st.session_state["live"] = True
+    st.session_state["dernier"] = None
+
+
+def arreter_live():
+    st.session_state["live"] = False
+
+
+def boucle_live(seance, zone_resultat, zone_image, zone_statut):
+    """Caméra ouverte en continu : dès qu'un seul visage reste stable devant la caméra, le contrôle
+    complet de l'équipe (anti-spoofing -> vivacité -> reconnaissance) se lance tout seul.
+    La boucle s'arrête quand on clique « Arrêter », « Terminer la séance » ou qu'on change de page."""
     api = cv2.CAP_DSHOW if os.name == "nt" else cv2.CAP_ANY
     cap = cv2.VideoCapture(int(camera), api)
     if not cap.isOpened():
-        return "Impossible d'ouvrir la webcam (vérifiez l'indice de caméra dans la barre latérale)."
+        st.session_state["live"] = False
+        st.session_state["dernier"] = ("erreur", "Impossible d'ouvrir la webcam (modifiez CAMERA_INDEX en haut de app.py).", None)
+        st.rerun()
+    declencheur = DeclencheurAuto(IMAGES_STABLES, PAUSE_APRES_CONTROLE, IMAGES_SANS_VISAGE)
+    message_actuel = None
     try:
-        alerte("info", "Regardez la caméra et bougez légèrement la tête…", zone_statut)
-        fin = time.time() + APERCU_SECONDES
-        while time.time() < fin:
+        while True:
             ok, bgr = cap.read()
             if not ok:
-                return "Erreur de lecture de la webcam."
-            zone_image.image(bgr, channels="BGR", use_container_width=True)
-        frames = pipeline.capturer_images(cap)             # 3 images PIL RGB
-        if frames is None:
-            return "Erreur de lecture de la webcam."
-        zone_image.image(np.array(frames[-1]), use_container_width=True)
-        alerte("info", "Analyse en cours…", zone_statut)
-        return pipeline.controler_presence(frames)
-    finally:
-        cap.release()
+                st.session_state["live"] = False
+                st.session_state["dernier"] = ("erreur", "Erreur de lecture de la webcam.", None)
+                st.rerun()
+            boites = trouver_visages(bgr)
+            affichage = bgr.copy()
+            for x, y, w, h in boites:
+                cv2.rectangle(affichage, (x, y), (x + w, y + h), (255, 84, 99), 3)     # violet du thème (BGR)
+            zone_image.image(affichage, channels="BGR", output_format="JPEG", use_container_width=True)
 
+            if len(boites) > 1:
+                voulu = ("avertissement", "Un seul visage à la fois, s'il vous plaît.")
+            elif len(boites) == 1 and declencheur.arme:
+                voulu = ("info", "Visage détecté : restez face à la caméra…")
+            else:
+                voulu = None
+            if voulu != message_actuel:               # on ne redessine le message que s'il change
+                message_actuel = voulu
+                if voulu:
+                    alerte(voulu[0], voulu[1], zone_statut)
+                else:
+                    zone_statut.empty()
+
+            if declencheur.mettre_a_jour(len(boites)):
+                alerte("info", "Bougez légèrement la tête…", zone_statut)
+                frames = pipeline.capturer_images(cap)                  # 3 images, comme pipeline.py
+                if frames is None:
+                    st.session_state["live"] = False
+                    st.session_state["dernier"] = ("erreur", "Erreur de lecture de la webcam.", None)
+                    st.rerun()
+                alerte("info", "Analyse en cours…", zone_statut)
+                sortie = pipeline.controler_presence(frames)
+                niveau, message, identifiant, _ = seance.traiter_resultat(sortie)
+                st.session_state["dernier"] = (niveau, message, identifiant)
+                declencheur.controle_termine(reconnu=identifiant is not None)
+                message_actuel = None
+                zone_statut.empty()
+                afficher_resultat(zone_resultat)
+            time.sleep(0.02)
+    finally:
+        cap.release()                                  # la caméra est toujours libérée
 
 
 # ------------------------------------------------------------------ petits composants HTML
@@ -398,6 +484,7 @@ with zone_fin:
         st.session_state["fin"] = seance._maintenant()
         st.session_state["seance"] = None
         st.session_state["dernier"] = None
+        st.session_state["live"] = False
         st.rerun()
 
 
@@ -459,7 +546,7 @@ def vue_accueil():
     st.markdown("<hr class='sep'>", unsafe_allow_html=True)
 
     st.markdown(f"""<div class='hero2'>{SVG_VISAGE}
-        <h1>Contrôle d'assiduité</h1>
+        <h1>Contrôle d'assiduité </h1>
         </div>""", unsafe_allow_html=True)
     st.write("")
     _, centre, _ = st.columns([1, 1.2, 1])
@@ -469,6 +556,7 @@ def vue_accueil():
             st.session_state["seance"] = SeanceAssiduite(etudiants, DOSSIER_SORTIE)
             st.session_state["terminee"] = None
             st.session_state["dernier"] = None
+            st.session_state["live"] = False
             st.rerun()
 
     st.markdown("<div class='pied'><div class='trait'></div>ENSA Fès</div>",
@@ -479,41 +567,26 @@ def vue_accueil():
 def vue_active(seance):
     entete("Séance en cours", f"Début : {seance.debut:%d/%m/%Y à %H:%M}")
     _, centre, _ = st.columns([1, 3, 1])
-
-    def afficher_resultat(zone):
-        """Résultat du dernier scan, affiché AU-DESSUS de la caméra."""
-        dernier = st.session_state.get("dernier")
-        with zone.container():
-            if not dernier:
-                return
-            niveau, message, identifiant = dernier
-            if identifiant:
-                st.markdown(f"<div class='nom-present'><div class='petit'>{esc(message)}</div>"
-                            f"<div class='grand'>{esc(etudiants[identifiant].title())}</div></div>",
-                            unsafe_allow_html=True)
-            else:
-                afficher_message(niveau, message)
+    live = st.session_state.get("live", False)
 
     with centre:
         zone_resultat = st.empty()
         afficher_resultat(zone_resultat)
         zone_image = st.empty()
         zone_statut = st.empty()
-        zone_image.markdown(
-            f"<div class='cam'><div>Caméra {int(camera)} prête</div>"
-            "<div style='opacity:.7;font-size:.9rem;margin-top:.3rem'>"
-            "Cliquez sur « Contrôler un étudiant » pour lancer la capture</div></div>",
-            unsafe_allow_html=True)
-        if st.button("Contrôler un étudiant", type="primary", use_container_width=True):
-            zone_resultat.empty()
-            sortie = scanner(pipeline, camera, zone_image, zone_statut)
-            zone_statut.empty()
-            if isinstance(sortie, str):
-                st.session_state["dernier"] = ("erreur", sortie, None)
-            else:
-                niveau, message, identifiant, _ = seance.traiter_resultat(sortie)
-                st.session_state["dernier"] = (niveau, message, identifiant)
-            afficher_resultat(zone_resultat)
+        if not live:
+            zone_image.markdown(
+                f"<div class='cam'><div>Caméra {int(camera)} prête</div>"
+                "<div style='opacity:.7;font-size:.9rem;margin-top:.3rem'>"
+                "Cliquez sur « Activer la caméra » : les étudiants sont détectés automatiquement</div></div>",
+                unsafe_allow_html=True)
+        if live:
+            st.button("■ Arrêter la caméra", use_container_width=True, on_click=arreter_live)
+        else:
+            st.button("▶ Activer la caméra (détection automatique)", type="primary",
+                      use_container_width=True, on_click=activer_live)
+        if live:
+            boucle_live(seance, zone_resultat, zone_image, zone_statut)
 
 
 # ------------------------------------------------------------------ état 3 : séance terminée
@@ -542,6 +615,7 @@ def vue_terminee(seance):
 
 # ------------------------------------------------------------------ routage
 if page == "Historique des séances":
+    st.session_state["live"] = False
     page_historique()
 elif seance is not None:
     vue_active(seance)
